@@ -39,11 +39,15 @@ st.markdown("""
     header {visibility: hidden;}
     footer {visibility: hidden;}
     .stDeployButton {display: none;}
+    .block-container {
+        padding-top: 1.5rem !important;
+        padding-bottom: 2rem !important;
+    }
 
     /* ── Hero Section ── */
     .hero-container {
         text-align: center;
-        padding: 3rem 1rem 2rem;
+        padding: 0.5rem 1rem 1.5rem;
         position: relative;
     }
     .hero-badge {

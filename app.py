@@ -3,6 +3,10 @@ import pandas as pd
 import numpy as np
 import joblib
 import os
+from sklearn.linear_model import LinearRegression
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+import category_encoders as ce
 
 # ──────────────────────────────────────────────────────────────
 # Page Configuration
@@ -353,7 +357,7 @@ st.markdown("""
 # ──────────────────────────────────────────────────────────────
 @st.cache_resource
 def load_artifacts():
-    """Load the trained model, encoder, and dropdown data."""
+    """Load pre-exported model files if they exist."""
     base = os.path.dirname(os.path.abspath(__file__))
     model = joblib.load(os.path.join(base, "model.joblib"))
     encoder = joblib.load(os.path.join(base, "encoder.joblib"))
@@ -361,16 +365,96 @@ def load_artifacts():
     return model, encoder, car_data
 
 
-# Check if model files exist
-model_files_exist = all(
-    os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), f))
+@st.cache_resource
+def train_from_csv():
+    """
+    Train the model directly from used_cars.csv — replicates the
+    exact pipeline from the Colab notebook so deployment works
+    without needing pre-exported .joblib files.
+    """
+    base = os.path.dirname(os.path.abspath(__file__))
+    csv_path = os.path.join(base, "used_cars.csv")
+    df = pd.read_csv(csv_path)
+
+    # ── Data Cleaning (matches notebook Cell 5) ──
+    df['price'] = (
+        df['price'].astype(str)
+        .str.replace('$', '', regex=False)
+        .str.replace(',', '', regex=False)
+        .astype(float)
+    )
+    df['milage'] = (
+        df['milage'].astype(str)
+        .str.replace(' mi.', '', regex=False)
+        .str.replace(',', '', regex=False)
+        .astype(float)
+    )
+
+    # Feature engineering
+    current_year = 2024
+    df['vehicle_age'] = current_year - df['model_year']
+    df.drop('model_year', axis=1, inplace=True)
+
+    # Binary encoding
+    df['clean_title'] = df['clean_title'].apply(lambda x: 1 if x == 'Yes' else 0)
+    df['accident'] = df['accident'].apply(lambda x: 0 if str(x) == 'None reported' else 1)
+    df.fillna('Unknown', inplace=True)
+
+    # ── Outlier Removal (IQR on price — matches notebook Cell 7) ──
+    Q1 = df['price'].quantile(0.25)
+    Q3 = df['price'].quantile(0.75)
+    IQR = Q3 - Q1
+    lower_bound = max(500, Q1 - 1.5 * IQR)
+    upper_bound = Q3 + 1.5 * IQR
+    df_filtered = df[(df['price'] >= lower_bound) & (df['price'] <= upper_bound)].copy()
+
+    # ── Train-Test Split (matches notebook Cell 9) ──
+    X = df_filtered.drop('price', axis=1)
+    y = df_filtered['price']
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, random_state=42
+    )
+
+    # ── Target Encoding (matches notebook Cell 11) ──
+    cat_features = X.select_dtypes(include=['object']).columns.tolist()
+    encoder = ce.TargetEncoder(cols=cat_features, smoothing=10)
+    X_train_encoded = encoder.fit_transform(X_train, y_train)
+    X_test_encoded = encoder.transform(X_test)
+
+    # ── Model Training (matches notebook Cell 13) ──
+    model = LinearRegression()
+    model.fit(X_train_encoded, y_train)
+
+    # ── Dropdown data ──
+    car_data = {
+        'brands': sorted(df_filtered['brand'].unique().tolist()),
+        'models': sorted(df_filtered['model'].unique().tolist()),
+        'fuel_types': sorted(df_filtered['fuel_type'].unique().tolist()),
+        'engines': sorted(df_filtered['engine'].unique().tolist()),
+        'transmissions': sorted(df_filtered['transmission'].unique().tolist()),
+        'ext_colors': sorted(df_filtered['ext_col'].unique().tolist()),
+        'int_colors': sorted(df_filtered['int_col'].unique().tolist()),
+    }
+
+    return model, encoder, car_data
+
+
+# ── Load: prefer .joblib files, fall back to training from CSV ──
+base_dir = os.path.dirname(os.path.abspath(__file__))
+joblib_files_exist = all(
+    os.path.exists(os.path.join(base_dir, f))
     for f in ["model.joblib", "encoder.joblib", "car_data.joblib"]
 )
+csv_exists = os.path.exists(os.path.join(base_dir, "used_cars.csv"))
 
-if model_files_exist:
+if joblib_files_exist:
     model, encoder, car_data = load_artifacts()
+elif csv_exists:
+    model, encoder, car_data = train_from_csv()
 else:
     model, encoder, car_data = None, None, None
+
+model_ready = model is not None
 
 
 # ──────────────────────────────────────────────────────────────
@@ -400,27 +484,27 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-if not model_files_exist:
+if not model_ready:
     st.error(
-        "⚠️ **Model files not found.** Please run `export_model.py` in your Google Colab notebook "
-        "and place `model.joblib`, `encoder.joblib`, and `car_data.joblib` in the project directory."
+        "⚠️ **Could not load model.** Please ensure either the `.joblib` model files "
+        "or `used_cars.csv` are present in the project directory."
     )
-    # Use demo data for UI preview
-    demo_brands = ["Toyota", "Honda", "Ford", "BMW", "Mercedes-Benz"]
-    demo_models = ["Camry LE", "Civic LX", "F-150 XLT", "328 i", "C-Class C 300"]
-    demo_fuel = ["Gasoline", "Diesel", "Hybrid", "E85 Flex Fuel"]
-    demo_engines = ["2.5L 4-Cylinder", "3.5L V6", "2.0L Turbo"]
-    demo_trans = ["Automatic", "6-Speed A/T", "CVT"]
-    demo_ext = ["Black", "White", "Silver", "Blue", "Red"]
-    demo_int = ["Black", "Gray", "Beige", "Brown"]
+    # Use demo data for UI preview only
+    dropdown_brands = ["Toyota", "Honda", "Ford", "BMW", "Mercedes-Benz"]
+    dropdown_models = ["Camry LE", "Civic LX", "F-150 XLT", "328 i", "C-Class C 300"]
+    dropdown_fuel = ["Gasoline", "Diesel", "Hybrid", "E85 Flex Fuel"]
+    dropdown_engines = ["2.5L 4-Cylinder", "3.5L V6", "2.0L Turbo"]
+    dropdown_trans = ["Automatic", "6-Speed A/T", "CVT"]
+    dropdown_ext = ["Black", "White", "Silver", "Blue", "Red"]
+    dropdown_int = ["Black", "Gray", "Beige", "Brown"]
 else:
-    demo_brands = car_data["brands"]
-    demo_models = car_data["models"]
-    demo_fuel = car_data["fuel_types"]
-    demo_engines = car_data["engines"]
-    demo_trans = car_data["transmissions"]
-    demo_ext = car_data["ext_colors"]
-    demo_int = car_data["int_colors"]
+    dropdown_brands = car_data["brands"]
+    dropdown_models = car_data["models"]
+    dropdown_fuel = car_data["fuel_types"]
+    dropdown_engines = car_data["engines"]
+    dropdown_trans = car_data["transmissions"]
+    dropdown_ext = car_data["ext_colors"]
+    dropdown_int = car_data["int_colors"]
 
 
 # ── Input Form ──
@@ -429,18 +513,18 @@ with st.container():
 
     with col1:
         st.markdown("##### 🏷️ Vehicle Details")
-        brand = st.selectbox("Brand", options=demo_brands, index=0, key="brand")
-        car_model = st.selectbox("Model", options=demo_models, index=0, key="model")
+        brand = st.selectbox("Brand", options=dropdown_brands, index=0, key="brand")
+        car_model = st.selectbox("Model", options=dropdown_models, index=0, key="model")
         model_year = st.slider("Model Year", min_value=1990, max_value=2024, value=2020, key="year")
         mileage = st.number_input("Mileage (miles)", min_value=0, max_value=500000, value=45000, step=1000, key="mileage")
-        fuel_type = st.selectbox("Fuel Type", options=demo_fuel, index=0, key="fuel")
-        engine = st.selectbox("Engine", options=demo_engines, index=0, key="engine")
+        fuel_type = st.selectbox("Fuel Type", options=dropdown_fuel, index=0, key="fuel")
+        engine = st.selectbox("Engine", options=dropdown_engines, index=0, key="engine")
 
     with col2:
         st.markdown("##### 🎨 Appearance & History")
-        transmission = st.selectbox("Transmission", options=demo_trans, index=0, key="trans")
-        ext_color = st.selectbox("Exterior Color", options=demo_ext, index=0, key="ext_col")
-        int_color = st.selectbox("Interior Color", options=demo_int, index=0, key="int_col")
+        transmission = st.selectbox("Transmission", options=dropdown_trans, index=0, key="trans")
+        ext_color = st.selectbox("Exterior Color", options=dropdown_ext, index=0, key="ext_col")
+        int_color = st.selectbox("Interior Color", options=dropdown_int, index=0, key="int_col")
         accident = st.selectbox("Accident History", options=["None reported", "At least 1 accident or damage reported"], index=0, key="accident")
         clean_title = st.selectbox("Clean Title", options=["Yes", "No"], index=0, key="title")
 
@@ -450,10 +534,10 @@ with st.container():
     predict_clicked = st.button("🔍  Predict Price", use_container_width=True, key="predict_btn")
 
     if predict_clicked:
-        if not model_files_exist:
+        if not model_ready:
             st.markdown("""
             <div class="error-result">
-                <p>⚠️ Cannot predict — model files are missing. See instructions above.</p>
+                <p>⚠️ Cannot predict — model is not loaded. See instructions above.</p>
             </div>
             """, unsafe_allow_html=True)
         else:

@@ -82,6 +82,7 @@ st.markdown("""
         margin-left: auto;
         margin-right: auto;
         line-height: 1.6;
+        text-align: center;
     }
     .hero-divider {
         width: 80px;

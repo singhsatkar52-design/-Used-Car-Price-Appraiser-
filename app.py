@@ -469,10 +469,6 @@ st.markdown("""
 <div class="hero-container">
     <div class="hero-badge">🤖 Machine Learning Project</div>
     <h1 class="hero-title">Used Car Price Appraiser</h1>
-    <p class="hero-subtitle">
-        An intelligent price prediction tool powered by Linear Regression
-        and Target Encoding — trained on thousands of real-world used car listings.
-    </p>
     <div class="hero-divider"></div>
 </div>
 """, unsafe_allow_html=True)
